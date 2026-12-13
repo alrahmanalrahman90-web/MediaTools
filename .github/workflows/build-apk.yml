@@ -1,0 +1,87 @@
+name: Build MediaTools APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Prepare web assets
+        run: |
+          mkdir -p www
+          cp index.html www/index.html
+          cp manifest.webmanifest www/manifest.webmanifest
+          mkdir -p www/assets
+          cp assets/icon.png www/assets/icon.png
+
+      - name: Create Capacitor configuration
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const raw = (process.env.SITE_URL || '').trim();
+          const config = {
+            appId: 'com.rhmdev.mediatools',
+            appName: 'MediaTools',
+            webDir: 'www',
+            server: { androidScheme: 'https' }
+          };
+          if (raw) {
+            const site = new URL(raw);
+            if (site.protocol !== 'https:') throw new Error('SITE_URL harus menggunakan HTTPS.');
+            config.server.url = site.origin;
+            config.server.cleartext = false;
+          }
+          fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2));
+          NODE
+          cat capacitor.config.json
+
+      - name: Add Android platform
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Generate app icon and splash screen
+        run: |
+          mkdir -p brand
+          cp assets/logo.png brand/logo.png
+          npx --yes @capacitor/assets@3.0.5 generate --android --assetPath brand \
+            --iconBackgroundColor '#2D78FF' --iconBackgroundColorDark '#2D78FF' \
+            --splashBackgroundColor '#2D78FF' --splashBackgroundColorDark '#2D78FF'
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaTools-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
